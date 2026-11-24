@@ -92,6 +92,9 @@ Stretching or compressing a schedule to fit your lifestyle is incredibly simple.
 
 ## 📝 Changelog
 
+### v2.4.7
+* **Fixed**: On Xiaomi / POCO (HyperOS) the sound stopped about 60 seconds after the screen turned off. A schedule with only binaural voices (or with no binaural voice) sent pure silence to one of the two audio tracks, and HyperOS muted the whole app. A silent track now carries an inaudible signal (about -84 dBFS).
+
 ### v2.4.5
 * **Fixed**: Binaural beats became isochronic when Dolby Atmos "Immersive sound" was enabled (low-latency track + spatialization disabled).
 * **Fixed**: App stayed silent if the notification permission was denied.

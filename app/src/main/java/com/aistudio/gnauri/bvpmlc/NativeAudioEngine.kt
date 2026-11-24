@@ -261,6 +261,12 @@ class NativeAudioEngine(context: Context) {
                     }
 
                     synth.render(floatBuf, floatBufFx, renderFrames)
+                    // HyperOS PowerKeeper mutes ALL of the app's audio when one track carries only
+                    // zero samples for 60 s with the screen off. With the split bus, one bus is
+                    // all-zero for any schedule that has no voice of that kind. Keep both tracks
+                    // non-zero with an inaudible floor.
+                    ditherIfSilent(floatBuf)
+                    ditherIfSilent(floatBufFx)
 
                     val written = at.write(floatBuf, 0, renderFrames * channelCount, AudioTrack.WRITE_BLOCKING)
                     val writtenFx = atFx.write(floatBufFx, 0, renderFrames * channelCount, AudioTrack.WRITE_BLOCKING)
@@ -338,6 +344,30 @@ class NativeAudioEngine(context: Context) {
             track = null
             trackFx = null
         }
+    }
+
+    private var ditherPhase = 0
+
+    /**
+     * If [buf] holds nothing that survives 16-bit conversion (all |x| < 1 LSB), fill it with a
+     * ±2 LSB (~-84 dBFS) square wave (sign flips every 64 frames, ~375 Hz at 48 kHz). Inaudible,
+     * but the platform sees non-zero data, so the "long time zero data" mute never fires.
+     * Buffers with real audio are left untouched.
+     */
+    private fun ditherIfSilent(buf: FloatArray) {
+        val n = renderFrames * channelCount
+        for (i in 0 until n) {
+            if (buf[i] >= SILENCE_LSB || buf[i] <= -SILENCE_LSB) return
+        }
+        var p = ditherPhase
+        var i = 0
+        while (i < n) {
+            val v = if ((p and 64) == 0) DITHER_AMP else -DITHER_AMP
+            for (c in 0 until channelCount) buf[i + c] = v
+            i += channelCount
+            p++
+        }
+        ditherPhase = p and 127
     }
 
     /**
@@ -457,5 +487,8 @@ class NativeAudioEngine(context: Context) {
 
     companion object {
         private const val TAG = "NativeAudioEngine"
+        // 1 LSB of 16-bit PCM = 1/32768. Below this a float sample becomes 0 after conversion.
+        private const val SILENCE_LSB = 1f / 32768f
+        private const val DITHER_AMP = 2f / 32768f
     }
 }

@@ -87,6 +87,14 @@
   .meta{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:13px}
   .meta b{color:var(--dim);font-weight:500}
   canvas{width:100%;display:block;border-radius:8px;background:var(--panel2);touch-action:none}
+  .zoomBar{display:flex;align-items:center;gap:6px;height:28px;margin-top:6px}
+  .zoomBar button{height:28px;min-width:28px;padding:0 8px;font-size:13px;line-height:1;margin:0;border-radius:8px}
+  .zoomBar button:disabled{opacity:.4;cursor:default}
+  .zTrack{position:relative;flex:1;min-width:0;height:28px;touch-action:none;cursor:pointer;user-select:none;-webkit-user-select:none}
+  .zRange{position:absolute;left:0;right:0;top:0;text-align:center;font-size:9px;line-height:11px;color:var(--dim);pointer-events:none;white-space:nowrap;font-variant-numeric:tabular-nums}
+  .zBar{position:absolute;left:0;right:0;bottom:4px;height:10px;border-radius:5px;background:var(--panel2);border:1px solid var(--line);box-sizing:border-box}
+  .zThumb{position:absolute;top:-1px;bottom:-1px;left:0;width:100%;border-radius:5px;background:var(--accent);opacity:.75}
+  .zPlay{position:absolute;top:-3px;bottom:-3px;width:2px;left:0;background:#fff;border-radius:1px;pointer-events:none}
   .legend{display:flex;gap:16px;font-size:12px;color:var(--dim);margin-top:8px;flex-wrap:wrap}
   .legend i{display:inline-block;width:18px;height:3px;border-radius:2px;margin-right:5px;vertical-align:middle}
   .transport{display:flex;align-items:center;gap:8px;flex-wrap:nowrap}
@@ -430,6 +438,15 @@
     <div class="graphWrap">
       <canvas id="graph" width="1040" height="340"></canvas>
       <div id="graphTip"></div>
+    </div>
+    <div class="zoomBar" id="zoomBar" title="Horizontal zoom: pinch / wheel on the graph, or use this bar">
+      <button id="zoomOutBtn" title="Zoom out" disabled>−</button>
+      <div class="zTrack" id="zTrack">
+        <span class="zRange" id="zRange"></span>
+        <div class="zBar" id="zBar"><div class="zThumb" id="zThumb"></div><div class="zPlay" id="zPlay"></div></div>
+      </div>
+      <button id="zoomInBtn" title="Zoom in">+</button>
+      <button id="zoomFitBtn" title="Show the whole schedule" disabled>Fit</button>
     </div>
     <div class="legend">
       <span>Each voice = its own colour (see list above)</span>
@@ -1200,26 +1217,29 @@ class Graph{
     this.onEditRequest=null;    // wiring sets this; called with (voiceIndex, time) when Edit is tapped
     this.onAddRequest=null;     // wiring sets this; called with (voiceIndex, time) when "Add point here" is tapped
     this.pad={l:46,r:14,t:14,b:24};
+    this.viewT0=0; this.viewT1=1;   // visible time window (seconds); full view = [0,totalTime]
     this.tip=document.getElementById("graphTip");
     new ResizeObserver(()=>this.resize()).observe(canvas);
 
     // map a pointer event to css-y inside the canvas
     this._cssYOf=(clientY)=>{ const r=canvas.getBoundingClientRect(); return clientY-r.top; };
 
+    // ---- pointer tracking (by pointerId) for two-finger pinch / pan -------------------------------
+    this.ptrs=new Map();          // pointerId -> {x,y} client coords of every pointer currently down
+    this.gestureLock=false;       // true from the 2nd finger going down until ALL fingers are up
+    this.pinch=null;              // {d0,span0,tA}: finger distance, window span and time under the midpoint at start
+
     // Map a pointer event to a time on the timeline (or null if outside the plot area).
     // We work in CSS pixels (getBoundingClientRect) so the HTML tooltip can be positioned
-    // with the same coordinate system.
+    // with the same coordinate system. With clamp=true the result is clamped to the VISIBLE window.
     const timeAt=(clientX, clamp=false)=>{
+      if(!this.sched) return null;
       const r=canvas.getBoundingClientRect();
       const cssX=clientX-r.left;
-      const {l,r:rr}=this.pad; const w=(this._w||r.width)-l-rr;
-      if(!this.sched) return null;
-      if(clamp){
-        const clampedX = Math.max(l, Math.min(l+w, cssX));
-        return (clampedX-l)/w*this.sched.totalTime;
-      }
+      const l=this.pad.l; const w=this._pw();
+      if(clamp) return this._tAtX(Math.max(l, Math.min(l+w, cssX)));
       if(cssX<l||cssX>l+w) return null;
-      return (cssX-l)/w*this.sched.totalTime;
+      return this._tAtX(cssX);
     };
 
     // Hover / drag: live (non-pinned) tooltip that follows the finger/cursor.
@@ -1228,6 +1248,8 @@ class Graph{
     // would destroy the button the moment the mouse moves toward it (the reported bug). So while a
     // point is locked, hover only updates the dashed guide line, never the tooltip.
     canvas.addEventListener("pointermove",e=>{
+      const pp=this.ptrs.get(e.pointerId); if(pp){ pp.x=e.clientX; pp.y=e.clientY; }
+      if(this.gestureLock){ if(this.ptrs.size>=2) this._movePinch(); return; }   // pinch/pan, or ignore the leftover finger
       if(this.dragStart){
         const dx = e.clientX - this.dragStart.x;
         const dy = e.clientY - this.dragStart.y;
@@ -1262,43 +1284,203 @@ class Graph{
     //    only that voice and offers its Edit button.
     //  - Tapping EMPTY space inside the plot pins the time and shows the full all-voice tooltip,
     //    but with NO Edit button (nothing specific selected).
+    // A second finger going down cancels the one-finger gesture (selection rectangle / tap) and starts
+    // a pinch-zoom + two-finger pan; the leftover finger is ignored until every finger is up.
     canvas.addEventListener("pointerdown",e=>{
+      // first finger of a new touch (or a mouse): forget any pointer whose up/cancel was lost
+      if(e.pointerType==="mouse" || e.isPrimary){ this.ptrs.clear(); this.gestureLock=false; this.pinch=null; }
+      this.ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
+      if(!this.sched) return;
+      if(this.ptrs.size>=2){
+        this.gestureLock=true;
+        this.dragStart=null; this.dragCurrent=null; this.isDragging=false;
+        try{ canvas.setPointerCapture(e.pointerId); }catch(_){}
+        this._startPinch();
+        this.draw();
+        return;
+      }
+      this.gestureLock=false;    // a lone new pointer: any older gesture state is stale
       const t=timeAt(e.clientX);
       if(t==null){ this.lockT=null; this.lockY=null; this.selVoice=null; this._hideTip(); this.draw(); return; }
-      canvas.setPointerCapture(e.pointerId);
+      try{ canvas.setPointerCapture(e.pointerId); }catch(_){}
       this.dragStart = { x: e.clientX, y: e.clientY, cssY: this._cssYOf(e.clientY), t: t };
       this.isDragging = false;
       this.dragCurrent = null;
     });
-    
-    canvas.addEventListener("pointerup",e=>{
+
+    canvas.addEventListener("lostpointercapture",e=>{ if(this.ptrs.has(e.pointerId) && this.gestureLock){ this.ptrs.delete(e.pointerId); if(this.ptrs.size<2) this.pinch=null; if(!this.ptrs.size) this.gestureLock=false; } });
+    const endPtr=(e,cancelled)=>{
+      this.ptrs.delete(e.pointerId);
+      try{ canvas.releasePointerCapture(e.pointerId); }catch(_){}
+      if(this.gestureLock){
+        if(this.ptrs.size>=2) this._startPinch(); else this.pinch=null;
+        if(this.ptrs.size===0) this.gestureLock=false;
+        this.draw();
+        return;
+      }
       if(!this.dragStart) return;
-      canvas.releasePointerCapture(e.pointerId);
-      if(this.isDragging && this.dragCurrent){
-        this._handleDragEnd();
-      } else {
-        // It was a tap
-        const t = this.dragStart.t;
-        const cssY = this.dragStart.cssY;
-        const hit=this._voiceHitAt(t,cssY);     // {voiceIndex,dist} or null
-        this.lockT=t; this.hoverT=t; this.lockY=cssY;
-        this.selVoice = hit ? hit.voiceIndex : null;
-        this._drawTip(t,true);
+      if(!cancelled){
+        if(this.isDragging && this.dragCurrent){
+          this._handleDragEnd();
+        } else {
+          // It was a tap
+          const t = this.dragStart.t;
+          const cssY = this.dragStart.cssY;
+          const hit=this._voiceHitAt(t,cssY);     // {voiceIndex,dist} or null
+          this.lockT=t; this.hoverT=t; this.lockY=cssY;
+          this.selVoice = hit ? hit.voiceIndex : null;
+          this._drawTip(t,true);
+        }
       }
       this.dragStart = null;
       this.dragCurrent = null;
       this.isDragging = false;
       this.draw();
+    };
+    canvas.addEventListener("pointerup",e=>endPtr(e,false));
+    canvas.addEventListener("pointercancel",e=>endPtr(e,true));
+
+    // Mouse wheel (desktop): zoom around the cursor; shift+wheel or a horizontal wheel pans.
+    // preventDefault only when the graph actually zoomed/panned (so a full-view wheel still scrolls the page).
+    canvas.addEventListener("wheel",e=>{
+      if(!this.sched) return;
+      const k=e.deltaMode===1?16:(e.deltaMode===2?400:1);
+      const dX=e.deltaX*k, dY=e.deltaY*k;
+      const a0=this.viewT0, a1=this.viewT1;
+      const pw=this._pw();
+      if(e.shiftKey || Math.abs(dX)>Math.abs(dY)){
+        const d=(Math.abs(dX)>Math.abs(dY)?dX:dY);
+        this._applyView(a0+d/pw*this._span(), a1+d/pw*this._span());
+      } else {
+        const r=canvas.getBoundingClientRect();
+        const frac=Math.max(0,Math.min(1,(e.clientX-r.left-this.pad.l)/pw));
+        const tA=this.viewT0+frac*this._span();
+        this._zoomAround(tA,frac,this._span()*Math.exp(dY*0.0015));
+      }
+      if(this.viewT0!==a0 || this.viewT1!==a1){ e.preventDefault(); this._commitView(); }
+    },{passive:false});
+    this._initBar();
+  }
+  /* ---------- horizontal (time) zoom: view window [viewT0, viewT1] in seconds ---------- */
+  _pw(){ return Math.max(1,(this._w||this.cv.width)-this.pad.l-this.pad.r); }   // plot width in css px
+  _span(){ return (this.viewT1-this.viewT0)||1; }
+  _x(t){ return this.pad.l+(t-this.viewT0)/this._span()*this._pw(); }
+  _tAtX(x){ return this.viewT0+(x-this.pad.l)/this._pw()*this._span(); }
+  // _viewTotal = total the window was last fitted to (sched.totalTime may already be mutated in place)
+  _isFull(){ return !this.sched || (this.viewT0<=1e-6 && this.viewT1>=(this._viewTotal!=null?this._viewTotal:(this.sched.totalTime||1))-1e-6); }
+  // Set the window, clamped: span in [min(total,10s), total], inside [0,total]. No redraw.
+  _applyView(t0,t1){
+    const total=this.sched?(this.sched.totalTime||1):1;
+    const span=Math.max(Math.min(total,10),Math.min(total,t1-t0));
+    t0=Math.max(0,Math.min(total-span,t0));
+    this.viewT0=t0; this.viewT1=t0+span;
+  }
+  // zoom so the window spans newSpan, keeping time tA at fraction frac (0..1) of the plot width
+  _zoomAround(tA,frac,newSpan){
+    const total=this.sched?(this.sched.totalTime||1):1;
+    newSpan=Math.max(Math.min(total,10),Math.min(total,newSpan));
+    const t0=tA-frac*newSpan;
+    this._applyView(t0,t0+newSpan);
+  }
+  // after a view change: keep/hide the pinned tooltip, refresh zoom bar, redraw
+  _commitView(){
+    if(this.lockT!=null){
+      if(this.lockT>=this.viewT0 && this.lockT<=this.viewT1) this._drawTip(this.lockT,true);
+      else this._hideTip();
+    }
+    this.draw(); this._updateBar();
+  }
+  _setViewCommit(t0,t1){ this._applyView(t0,t1); this._commitView(); }
+  _startPinch(){
+    const p=[...this.ptrs.values()];
+    if(p.length<2){ this.pinch=null; return; }
+    const r=this.cv.getBoundingClientRect();
+    const mid=(p[0].x+p[1].x)/2-r.left;
+    this.pinch={ d0:Math.max(10,Math.hypot(p[0].x-p[1].x,p[0].y-p[1].y)), span0:this._span(), tA:this._tAtX(mid) };
+  }
+  _movePinch(){
+    const p=[...this.ptrs.values()];
+    if(p.length<2||!this.pinch||!this.sched) return;
+    const r=this.cv.getBoundingClientRect();
+    const mid=(p[0].x+p[1].x)/2-r.left;
+    const d=Math.max(10,Math.hypot(p[0].x-p[1].x,p[0].y-p[1].y));
+    const frac=(mid-this.pad.l)/this._pw();
+    this._zoomAround(this.pinch.tA,frac,this.pinch.span0*this.pinch.d0/d);
+    this._commitView();
+  }
+  // - / + buttons: factor 2 = zoom in, 0.5 = zoom out; around the playhead if it is playing and visible
+  _zoomButton(f){
+    if(!this.sched) return;
+    const playing=(typeof engine!=="undefined" && engine && engine.running);
+    const vis=this.playT>=this.viewT0 && this.playT<=this.viewT1;
+    const c=(playing&&vis)?this.playT:(this.viewT0+this.viewT1)/2;
+    const frac=(c-this.viewT0)/this._span();
+    this._zoomAround(c,frac,this._span()/f);
+    this._commitView();
+  }
+  // Pick a "nice" time-axis step (seconds) giving roughly `target` labels across the window
+  _niceTimeStep(span,target){
+    const steps=[1,2,5,10,15,30,60,120,300,600,900,1800,3600,7200,10800,21600];
+    for(const s of steps) if(span/s<=target) return s;
+    return steps[steps.length-1];
+  }
+  /* ---------- slim zoom bar under the canvas ---------- */
+  _initBar(){
+    const g=id=>document.getElementById(id);
+    const z=this.zb={ out:g("zoomOutBtn"), inn:g("zoomInBtn"), fit:g("zoomFitBtn"), track:g("zTrack"),
+                      bar:g("zBar"), thumb:g("zThumb"), play:g("zPlay"), range:g("zRange") };
+    if(!z.track||!z.bar) return;
+    z.out.onclick=()=>this._zoomButton(0.5);
+    z.inn.onclick=()=>this._zoomButton(2);
+    z.fit.onclick=()=>{ if(this.sched) this._setViewCommit(0,this.sched.totalTime||1); };
+    let grab=null;
+    const setGrab=g=>{ grab=g; this._barGrab=(g!=null); };
+    // thumb geometry: width = visible fraction (min 18 px); its left edge scrolls over the remaining room
+    const geom=()=>{
+      const br=z.bar.getBoundingClientRect(); const W=br.width;
+      const total=this.sched.totalTime||1, span=this._span();
+      const tw=Math.min(W,Math.max(18,span/total*W)); const room=Math.max(0,W-tw);
+      const left=(total-span>1e-6)?this.viewT0/(total-span)*room:0;
+      return {br,W,tw,room,left,total,span};
+    };
+    const moveTo=(clientX)=>{
+      const q=geom(); if(q.room<=0) return;
+      const L=clientX-q.br.left-grab;
+      const t0=Math.max(0,Math.min(1,L/q.room))*(q.total-q.span);
+      this._setViewCommit(t0,t0+q.span);
+    };
+    z.track.addEventListener("pointerdown",e=>{
+      if(!this.sched) return;
+      const q=geom(); const x=e.clientX-q.br.left;
+      setGrab((x>=q.left && x<=q.left+q.tw) ? x-q.left : q.tw/2);   // outside the thumb: centre it on the tap
+      try{ z.track.setPointerCapture(e.pointerId); }catch(_){}
+      moveTo(e.clientX);
+      e.preventDefault();
     });
-    
-    canvas.addEventListener("pointercancel",e=>{
-      if(!this.dragStart) return;
-      canvas.releasePointerCapture(e.pointerId);
-      this.dragStart = null;
-      this.dragCurrent = null;
-      this.isDragging = false;
-      this.draw();
-    });
+    z.track.addEventListener("pointermove",e=>{ if(grab!=null) moveTo(e.clientX); });
+    const end=e=>{ setGrab(null); try{ z.track.releasePointerCapture(e.pointerId); }catch(_){} };
+    z.track.addEventListener("pointerup",end);
+    z.track.addEventListener("pointercancel",end);
+  }
+  _updateBar(){
+    const z=this.zb; if(!z||!z.track||!this.sched) return;
+    const total=this.sched.totalTime||1, span=this._span();
+    const W=z.bar.clientWidth;
+    const full=this._isFull();
+    if(W>0){
+      const tw=Math.min(W,Math.max(18,span/total*W)); const room=Math.max(0,W-tw);
+      const left=(total-span>1e-6)?this.viewT0/(total-span)*room:0;
+      z.thumb.style.left=left+"px"; z.thumb.style.width=tw+"px";
+    }
+    z.range.textContent=fmt(this.viewT0)+"–"+fmt(this.viewT1);
+    z.out.disabled=full; z.fit.disabled=full;
+    z.inn.disabled=span<=Math.min(total,10)+1e-6;
+    this._updateBarPlay();
+  }
+  _updateBarPlay(){
+    const z=this.zb; if(!z||!z.play||!this.sched) return;
+    const total=this.sched.totalTime||1, W=z.bar.clientWidth;
+    z.play.style.left=(Math.max(0,Math.min(1,this.playT/total))*Math.max(0,W-2))+"px";
   }
   // Hit-test: is the tap close enough (in y) to a visible voice's plotted line to count as selecting
   // it? Returns {voiceIndex,dist} for the nearest within HIT_PX, else null (= empty space).
@@ -1459,8 +1641,7 @@ class Graph{
     this.cv.width=Math.max(320,r.width*dpr); this.cv.height=340*dpr;
     this.ctx.setTransform(dpr,0,0,dpr,0,0);
     this._w=r.width; this._h=340;
-    if(this.lockT!=null) this._drawTip(this.lockT,true);
-    this.draw();
+    this._commitView();
   }
   recomputeScales(){
     if(!this.sched) return;
@@ -1471,15 +1652,44 @@ class Graph{
     this.maxBeat=Math.ceil(maxBeat*1.1)||1; this.maxBase=Math.ceil(maxBase*1.1)||1;
     this.maxVol=maxVol*1.1;
   }
-  setSchedule(s){
+  // fresh=true  -> a different schedule (file loaded / session restored): reset to full view.
+  // fresh=false -> same schedule edited / undo / redo / Length: keep the window (clamped to the new
+  //                total); if the old view was full, stay full. (Passed explicitly by loadSchedule and
+  //                restoreSession; every other caller omits it.)
+  setSchedule(s,fresh=false){
+    const wasFull=this._isFull();
+    const had=!!this.sched;
     this.sched=s;
     this.lockT=null; this.hoverT=null; this.selVoice=null; this._hideTip();
+    this.ptrs.clear(); this.gestureLock=false; this.pinch=null;
+    const total=s.totalTime||1;
+    if(fresh||!had||wasFull){ this.viewT0=0; this.viewT1=total; }
+    else this._applyView(this.viewT0,this.viewT1);
+    this._viewTotal=total;
     this.recomputeScales();
     this.resize();
   }
-  setPlay(t){ this.playT=t; this.draw(); }
-  setView(v){ this.view=v; if(this.lockT!=null) this._drawTip(this.lockT,true); this.draw(); }
-  _x(t){ const {l,r}=this.pad; const w=(this._w||this.cv.width)-l-r; return l+(t/(this.sched.totalTime||1))*w; }
+  // Playback follow: if the playhead was inside the window and has just left it (ran past the right
+  // edge, or the schedule looped back), page the window so the playhead sits 10% from the left. If
+  // the user panned away (playhead was already outside), don't follow until it re-enters the window.
+  setPlay(t){
+    const prev=this.playT; this.playT=t;
+    if(this.sched && !this._isFull() && typeof engine!=="undefined" && engine && engine.running && !this.gestureLock && !this.dragStart && !this._barGrab){
+      const inWin=x=>x>=this.viewT0-1e-6 && x<=this.viewT1+1e-6;
+      if(inWin(prev) && !inWin(t)){
+        const span=this._span();
+        this._applyView(t-0.1*span,t+0.9*span);
+        this._commitView(); this._updateBarPlay(); return;
+      }
+    }
+    this.draw(); this._updateBarPlay();
+  }
+  setView(v){ this.view=v; this._commitView(); }
+  // seek / stop: if the playhead lands off-screen while zoomed, bring it into view (10% from left)
+  revealPlay(t){
+    if(!this.sched || this._isFull()) return;
+    if(t<this.viewT0 || t>this.viewT1){ const span=this._span(); this._setViewCommit(t-0.1*span,t+0.9*span); }
+  }
   draw(){
     const c=this.ctx, W=this._w||this.cv.width, H=this._h||this.cv.height;
     const {l,r,t:pt,b}=this.pad; const gw=W-l-r, gh=H-pt-b;
@@ -1489,11 +1699,17 @@ class Graph{
     // grid + time axis
     c.strokeStyle="#212c44"; c.fillStyle="#8a97b8"; c.font="10px system-ui"; c.lineWidth=1;
     const total=this.sched.totalTime||1;
-    const ticks=6;
-    for(let i=0;i<=ticks;i++){
-      const x=l+gw*i/ticks; c.beginPath(); c.moveTo(x,pt); c.lineTo(x,pt+gh); c.stroke();
-      const sec=total*i/ticks; const lbl=fmt(sec); const lw0=c.measureText(lbl).width;
-      c.fillText(lbl, Math.max(0, Math.min(x-lw0/2, W-lw0-1)), pt+gh+14);
+    const v0=this.viewT0, v1=this.viewT1, vspan=v1-v0;
+    {
+      // "nice" step: ~4 labels on a phone-width plot, up to ~7 on a wide one
+      const step=this._niceTimeStep(vspan, Math.max(3,Math.min(7,Math.floor(gw/85))));
+      const first=Math.ceil((v0-1e-6)/step)*step;
+      for(let tk=first; tk<=v1+1e-6; tk+=step){
+        const x=this._x(tk); if(x<l-0.5||x>l+gw+0.5) continue;
+        c.beginPath(); c.moveTo(x,pt); c.lineTo(x,pt+gh); c.stroke();
+        const lbl=fmt(tk); const lw0=c.measureText(lbl).width;
+        c.fillText(lbl, Math.max(0, Math.min(x-lw0/2, W-lw0-1)), pt+gh+14);
+      }
     }
     // ---- Y-axis: granular but tidy. We label several gridlines (not just min/max) using a
     // "nice" rounded step (1/2/5 ×10ⁿ). On narrow (phone) widths we draw FEWER lines so it stays
@@ -1503,8 +1719,8 @@ class Graph{
                   : 1;
     const isVolume = this.view==="volume";
     if(this.isDragging && this.dragStart && this.dragCurrent){
-      const x1 = l + (this.dragStart.t / total) * gw;
-      const x2 = l + (this.dragCurrent.t / total) * gw;
+      const x1 = this._x(this.dragStart.t);
+      const x2 = this._x(this.dragCurrent.t);
       const y1 = this.dragStart.cssY;
       const y2 = this.dragCurrent.cssY;
       c.fillStyle = "rgba(90, 209, 196, 0.2)";
@@ -1550,12 +1766,30 @@ class Graph{
     }
     c.textBaseline="alphabetic";
 
-    const plot=(getY,color,lw)=>{
+    // Everything below is clipped to the plot rect so zoomed-in lines / playhead never paint over the axes.
+    c.save(); c.beginPath(); c.rect(l,pt,gw,gh); c.clip();
+    // Sample only the visible window: ~1 sample per pixel, plus the exact point times inside the window
+    // while few points are visible (sharp corners/ramps when zoomed in). The first visible point is
+    // found by binary search, so this stays fast with thousands of points.
+    const plot=(getY,color,lw,segs)=>{
       c.strokeStyle=color; c.lineWidth=lw||2; c.beginPath(); let started=false;
-      const N=Math.max(2,Math.floor(gw));
-      for(let i=0;i<=N;i++){
-        const tt=total*i/N; const y=getY(tt); if(y==null) continue;
-        const x=l+gw*i/N;
+      const N=Math.max(2,Math.ceil(gw));
+      const times=[];
+      for(let i=0;i<=N;i++) times.push(v0+vspan*i/N);
+      const n=segs.length;
+      if(n){
+        let lo=0, hi=n;   // first segment with t0 >= v0
+        while(lo<hi){ const mid=(lo+hi)>>1; if(segs[mid].t0>=v0) hi=mid; else lo=mid+1; }
+        let hiIdx=lo; while(hiIdx<n && segs[hiIdx].t0<=v1) hiIdx++;
+        if(hiIdx-lo < 2*gw){
+          for(let i=lo;i<hiIdx;i++) times.push(segs[i].t0);
+          const te=segs[n-1].t1; if(te>=v0 && te<=v1) times.push(te);
+          times.sort((a,b)=>a-b);
+        }
+      }
+      for(let i=0;i<times.length;i++){
+        const tt=times[i]; const y=getY(tt); if(y==null) continue;
+        const x=this._x(tt);
         if(!started){c.moveTo(x,y);started=true;} else c.lineTo(x,y);
       }
       c.stroke();
@@ -1573,14 +1807,14 @@ class Graph{
       const segs=buildSegments(v);
       if(this.view==="beat"){
         if(!isTone(v.type)){ c.globalAlpha=1; continue; } // beat/pulse only for tone & isochronic
-        plot(tt=>{const s=sampleVoice(segs,tt); return s? pt+gh-(s.beat/this.maxBeat)*gh : null;}, col, lw);
+        plot(tt=>{const s=sampleVoice(segs,tt); return s? pt+gh-(s.beat/this.maxBeat)*gh : null;}, col, lw, segs);
       } else if(this.view==="base"){
         if(!showsBase(v,segs)){ c.globalAlpha=1; continue; }
-        plot(tt=>{const s=sampleVoice(segs,tt); return s? pt+gh-(s.base/this.maxBase)*gh : null;}, col, lw);
+        plot(tt=>{const s=sampleVoice(segs,tt); return s? pt+gh-(s.base/this.maxBase)*gh : null;}, col, lw, segs);
       } else { // volume
-        plot(tt=>{const s=sampleVoice(segs,tt); return s? pt+gh-(s.volL)*gh : null;}, col, lw);
+        plot(tt=>{const s=sampleVoice(segs,tt); return s? pt+gh-(s.volL)*gh : null;}, col, lw, segs);
         c.setLineDash([4,3]);
-        plot(tt=>{const s=sampleVoice(segs,tt); return s? pt+gh-(s.volR)*gh : null;}, col, lw);
+        plot(tt=>{const s=sampleVoice(segs,tt); return s? pt+gh-(s.volR)*gh : null;}, col, lw, segs);
         c.setLineDash([]);
       }
     }
@@ -1648,6 +1882,7 @@ class Graph{
         });
       }
     }
+    c.restore();
   }
 }
 
@@ -1835,7 +2070,7 @@ function load(xml, name){
     undoStack = [];
     redoStack = [];
     updateUndoRedoUI();
-    engine.setSchedule(sched, true); graph.setSchedule(sched);
+    engine.setSchedule(sched, true); graph.setSchedule(sched, true);
     $("status").textContent="Loaded: "+(name||sched.title);
     $("status").classList.remove("err");
     $("metaBox").style.display="block";
@@ -1912,7 +2147,7 @@ async function restoreSession() {
     }
 
     engine.setSchedule(sched, true);
-    graph.setSchedule(sched);
+    graph.setSchedule(sched, true);
 
     $("status").textContent="Restored session: "+(currentFileName || sched.title);
     $("status").classList.remove("err");
@@ -2065,7 +2300,7 @@ function updateTransportUI(){
   // (contract §5.3 — AndroidBridge.playbackStateChanged and AndroidPlayerControl are deleted).
   $("playBtn").textContent = engine.running ? "⏸ Pause" : "▶ Play";
 }
-$("stopBtn").onclick=()=>{ engine.stopReset(); engine.startOffset=0; engine._played=0; engine._elapsedAccrued=0; engine._elapsedSecMirror=0; graph.setPlay(0); $("seek").value=0; $("timeLbl").innerHTML = "<strong style='font-size:1.15em'>" + fmtElapsed(0, sched?sched.totalTime:0, sched?sched.loops:0) + "</strong>"; $("loopHint").innerHTML=loopHintHTML(sched?sched.loops:0); updateTransportUI(); };
+$("stopBtn").onclick=()=>{ engine.stopReset(); engine.startOffset=0; engine._played=0; engine._elapsedAccrued=0; engine._elapsedSecMirror=0; graph.setPlay(0); graph.revealPlay(0); $("seek").value=0; $("timeLbl").innerHTML = "<strong style='font-size:1.15em'>" + fmtElapsed(0, sched?sched.totalTime:0, sched?sched.loops:0) + "</strong>"; $("loopHint").innerHTML=loopHintHTML(sched?sched.loops:0); updateTransportUI(); };
 
 engine.onTick=t=>{
   graph.setPlay(t);
@@ -2128,7 +2363,7 @@ $("seek").oninput=e=>{
     }}
   else { const nv=sched.voices.find(v=>!v.muted); if(nv){ const s=sampleVoice(buildSegments(nv),t); if(s) liveStr = `${nv.type===1?"noise":"voice"} · L ${(s.volL*100).toFixed(0)}% / R ${(s.volR*100).toFixed(0)}%`; } }
   
-  graph.setPlay(t); 
+  graph.setPlay(t); graph.revealPlay(t); 
   $("timeLbl").innerHTML = `<strong style="font-size:1.15em">${fmtElapsed(engine._elapsedSeconds(), sched.totalTime, sched.loops, trueTotalElapsed)}</strong>` + (liveStr ? `<span style="font-size:0.85em">  ·  ${liveStr}</span>` : "");
   $("loopHint").innerHTML=loopHintHTML(sched?sched.loops:0);
 };
@@ -2995,7 +3230,7 @@ graph.onMassEditRequest = (t1, t2, y1, y2, view) => {
   const minVal = Math.min(val1, val2);
   const maxVal = Math.max(val1, val2);
   
-  const tPad = (8 / (graph._w || graph.cv.width)) * (sched.totalTime || 1);
+  const tPad = (8 / graph._pw()) * graph._span();   // 8 px expressed in seconds at the current zoom
   sched.voices.forEach(v => {
     if (!v.visible) return;
     let ptsInRect = [];

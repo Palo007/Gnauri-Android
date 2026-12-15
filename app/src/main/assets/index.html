@@ -230,6 +230,24 @@
     border-top:1px solid var(--line);flex-wrap:wrap;
   }
   .modalFoot .grow{margin-right:auto;color:var(--dim);font-size:11px;align-self:center;max-width:55%}
+  .modalFoot button{min-height:34px}
+  .txtIn{
+    width:100%;box-sizing:border-box;background:var(--panel2);color:var(--txt);border:1px solid var(--line);
+    border-radius:8px;padding:8px 10px;font-size:15px;font-variant-numeric:tabular-nums;
+  }
+  .txtIn:focus{outline:none;border-color:var(--accent)}
+  .txtIn:disabled{opacity:.5}
+  .lenRow{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;padding:6px 0;border-bottom:1px solid var(--line)}
+  .lenRow:last-child{border-bottom:0}
+  .lenRow .lenName{flex:1 1 120px;min-width:0;font-size:13px;display:flex;align-items:center;gap:6px}
+  .lenRow .lenName .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .lenRow .lenName .pc{color:var(--dim);font-size:11px;white-space:nowrap}
+  .lenRow .seg button{min-height:32px;padding:6px 10px}
+  .rhRow{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px}
+  .rhRow label.rhChk{flex:1 1 100px;display:flex;align-items:center;gap:6px;font-size:13px;min-height:32px}
+  .rhRow input[type=number]{width:72px;background:var(--panel2);color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:6px 8px;font-size:14px}
+  .rhRow .arr{color:var(--dim)}
+  .warnLine{color:var(--warn,#ffb454);font-size:12px}
 
   /* ---- L/R balance popover ---- */
   .balWrap{position:relative;display:inline-flex}
@@ -396,7 +414,7 @@
     <div class="graphHead" style="flex-wrap: nowrap; justify-content: space-between; align-items: center; gap: 4px; width: 100%;">
       <!-- Left side: Scale and Undo/Redo aligned together with no empty space -->
       <div style="display: flex; align-items: center; gap: 4px; flex-shrink: 0;">
-        <button id="scaleTimeBtn" title="Scale the schedule duration" style="padding: 6px 8px; font-size: 11px; font-weight: 500; height: 30px; display: inline-flex; align-items: center; gap: 4px; margin: 0;">⏳ Scale</button>
+        <button id="scaleTimeBtn" title="Change the schedule length (per-voice repeat / hold / stretch)" style="padding: 6px 8px; font-size: 11px; font-weight: 500; height: 30px; display: inline-flex; align-items: center; gap: 4px; margin: 0;">⏳ Length</button>
         <div class="seg" id="historySeg" title="Undo / Redo edits" style="height: 30px; display: inline-flex; align-items: center;">
           <button id="undoBtn" disabled title="Undo (Ctrl+Z)" style="border-right: 1px solid var(--line); font-size: 12px; font-weight: bold; padding: 0 10px; height: 100%;">↶</button>
           <button id="redoBtn" disabled title="Redo (Ctrl+Y)" style="font-size: 12px; font-weight: bold; padding: 0 10px; height: 100%;">↷</button>
@@ -422,20 +440,27 @@
 
 </div>
 
-<!-- Scale Schedule Time Modal -->
+<!-- Schedule Length Modal (was "Scale Schedule Time") -->
 <div class="modalBack" id="scaleTimeDlg" role="dialog" aria-modal="true" aria-labelledby="scaleTitle">
-  <div class="modal">
+  <div class="modal" style="max-width:460px">
     <div class="modalHead">
-      <span class="mTitle" id="scaleTitle">⏳ Scale Schedule Time</span>
+      <span class="mTitle" id="scaleTitle">⏳ Schedule length</span>
     </div>
     <div class="modalBody">
-      <p id="scaleTimeCurrent" class="sub" style="margin-bottom:12px;"></p>
-      
+      <p id="scaleTimeCurrent" class="sub" style="margin:0;"></p>
       <div class="fld">
-        <label for="scaleTimeInput">New Total Time (seconds) or Multiplier (e.g. *1.5)</label>
-        <div class="fldRow">
-          <input type="text" id="scaleTimeInput" style="width:100%; padding:8px; background:var(--panel2); color:var(--txt); border:1px solid var(--line); border-radius:8px;" />
+        <label for="scaleTimeInput">Target length (h:mm:ss, m:ss, seconds, 240m, 4h, or *40)</label>
+        <input type="text" id="scaleTimeInput" class="txtIn" autocomplete="off" autocapitalize="off" spellcheck="false" />
+        <div id="scaleTimePreview" class="hint"></div>
+      </div>
+      <div class="fld">
+        <label>Per-voice mode</label>
+        <div id="lenRows"></div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:4px;">
+          <button type="button" id="lenAllStretch" style="min-height:32px">All Stretch</button>
+          <button type="button" id="lenSmart" style="min-height:32px">Smart</button>
         </div>
+        <span class="hint" id="lenHint">Repeat = loop this voice's pattern · Hold = keep last value · Stretch = slow down</span>
       </div>
     </div>
     <div class="modalFoot">
@@ -496,6 +521,7 @@
         <div style="display:flex; gap:10px; margin-top:5px;">
           <button id="btnModeShift" class="on" style="flex:1">Shift</button>
           <button id="btnModeRamp" style="flex:1">Ramp</button>
+          <button id="btnModeRampHold" style="flex:1">Ramp &amp; hold</button>
         </div>
       </div>
       
@@ -518,6 +544,33 @@
           </div>
         </div>
       </div>
+
+      <div id="massEditRHPane" style="display:none; flex-direction:column; gap:10px;">
+        <div style="display:flex; gap:10px;">
+          <div class="fld" style="flex:1">
+            <label for="rhStart">Start at</label>
+            <input type="text" id="rhStart" class="txtIn" autocomplete="off" autocapitalize="off" spellcheck="false" />
+          </div>
+          <div class="fld" style="flex:1">
+            <label for="rhRamp">Ramp over</label>
+            <input type="text" id="rhRamp" class="txtIn" autocomplete="off" autocapitalize="off" spellcheck="false" value="5:00" />
+          </div>
+        </div>
+        <span class="hint" id="rhHoldNote"></span>
+        <div class="rhRow" id="rhBeatRow">
+          <label class="rhChk"><input type="checkbox" id="rhBeatOn"> Beat (Hz)</label>
+          <input type="number" id="rhBeatFrom" step="0.1" min="0"><span class="arr">→</span><input type="number" id="rhBeatTo" step="0.1" min="0">
+        </div>
+        <div class="rhRow" id="rhBaseRow">
+          <label class="rhChk"><input type="checkbox" id="rhBaseOn"> Carrier (Hz)</label>
+          <input type="number" id="rhBaseFrom" step="1" min="0"><span class="arr">→</span><input type="number" id="rhBaseTo" step="1" min="0">
+        </div>
+        <div class="rhRow" id="rhVolRow">
+          <label class="rhChk"><input type="checkbox" id="rhVolOn"> Volume (%)</label>
+          <input type="number" id="rhVolFrom" step="1" min="0" max="100"><span class="arr">→</span><input type="number" id="rhVolTo" step="1" min="0" max="100">
+        </div>
+        <div class="warnLine" id="rhWarn"></div>
+      </div>
     </div>
     <div class="modalFoot">
       <button id="massEditCancel">Cancel</button>
@@ -535,6 +588,11 @@
       <span class="mWhen" id="edWhen">—</span>
     </div>
     <div class="modalBody">
+      <div class="fld" id="edTimeFld">
+        <label for="edTime">Start time (h:mm:ss or m:ss)</label>
+        <input id="edTime" type="text" class="txtIn" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <span class="hint" id="edTimeNote"></span>
+      </div>
       <div class="fld" id="edBeatFld">
         <label id="edBeatLbl" for="edBeat">Beat (Hz)</label>
         <div class="fldRow">
@@ -577,6 +635,7 @@
     </div>
     <div class="modalFoot">
       <span class="grow" id="edNote"></span>
+      <button id="edDelete" class="danger">🗑 Delete point</button>
       <button id="edCancel">Cancel</button>
       <button id="edApply" class="primary">Apply</button>
     </div>
@@ -713,28 +772,237 @@ function buildSegments(voice){
   }
   return segs;
 }
-/* linear-interpolate a voice's parameters at absolute time `t` */
+/* linear-interpolate a voice's parameters at absolute time `t` (segments are contiguous and sorted,
+   so binary-search the first segment whose end >= t: O(log n) per call) */
 function sampleVoice(segs, t){
-  if(!segs.length) return null;
+  const n=segs.length;
+  if(!n) return null;
   if(t <= segs[0].t0) { const s=segs[0]; return {beat:s.beat,base:s.base,volL:s.volL,volR:s.volR}; }
-  for(const s of segs){
-    if(t >= s.t0 && t <= s.t1){
-      const span = (s.t1 - s.t0) || 1;
-      const f = (t - s.t0)/span;
-      // interpolate toward the NEXT segment's start values (Gnaural ramps across a datapoint)
-      const next = segs[segs.indexOf(s)+1];
-      const end = next ? next : s;
-      return {
-        beat: s.beat + (end.beat - s.beat)*f,
-        base: s.base + (end.base - s.base)*f,
-        volL: s.volL + (end.volL - s.volL)*f,
-        volR: s.volR + (end.volR - s.volR)*f
-      };
-    }
-  }
-  const last = segs[segs.length-1];
-  return {beat:last.beat,base:last.base,volL:last.volL,volR:last.volR};
+  if(t > segs[n-1].t1){ const last=segs[n-1]; return {beat:last.beat,base:last.base,volL:last.volL,volR:last.volR}; }
+  let lo=0, hi=n-1;
+  while(lo<hi){ const mid=(lo+hi)>>1; if(segs[mid].t1>=t) hi=mid; else lo=mid+1; }
+  const s=segs[lo];
+  const span = (s.t1 - s.t0) || 1;
+  const f = (t - s.t0)/span;
+  // interpolate toward the NEXT segment's start values (Gnaural ramps across a datapoint)
+  const end = segs[lo+1] || s;
+  return {
+    beat: s.beat + (end.beat - s.beat)*f,
+    base: s.base + (end.base - s.base)*f,
+    volL: s.volL + (end.volL - s.volL)*f,
+    volR: s.volR + (end.volR - s.volR)*f
+  };
 }
+
+/* ==== schedule-ops (pure) ==== */
+/* Pure schedule editing helpers: no DOM, no globals except each other. A "voice" is
+   {points:[{duration,beat,base,volL,volR,state?...}]}; a point's duration = time until the next
+   point; values ramp linearly point i -> i+1; the LAST point holds. All functions mutate the voice
+   in place (they may replace v.points with a new array) and return it unless noted. */
+function voiceLength(v){ let s=0; const p=v.points; for(let i=0;i<p.length;i++) s+=p[i].duration; return s; }
+function _opsClone(p){ return Object.assign({}, p); }
+/* interpolated {beat,base,volL,volR} at absolute time t (same rules as sampleVoice) */
+function valuesAt(v, t){
+  const pts=v.points; const n=pts.length; if(!n) return null;
+  const pick=(p,q,f)=>({ beat:p.beat+(q.beat-p.beat)*f, base:p.base+(q.base-p.base)*f,
+                         volL:p.volL+(q.volL-p.volL)*f, volR:p.volR+(q.volR-p.volR)*f });
+  if(t<=0) return pick(pts[0],pts[0],0);
+  let t0=0;
+  for(let i=0;i<n;i++){
+    const p=pts[i], t1=t0+p.duration;
+    if(t>=t0 && t<=t1){
+      const f=(t-t0)/((t1-t0)||1);
+      return pick(p, pts[i+1]||p, f);
+    }
+    t0=t1;
+  }
+  return pick(pts[n-1],pts[n-1],0);
+}
+/* index of the point whose start time is within eps of t, else -1 */
+function pointIndexAtTime(v, t, eps){
+  if(eps==null) eps=1e-9;
+  let t0=0; const pts=v.points;
+  for(let i=0;i<pts.length;i++){ if(Math.abs(t0-t)<=eps) return i; t0+=pts[i].duration; }
+  return -1;
+}
+/* truncate so the voice ends exactly at T (no-op if T >= length) */
+function cutVoiceAt(v, T){
+  const pts=v.points; if(!pts.length) return v;
+  if(T<0) T=0;
+  if(!(T<voiceLength(v))) return v;
+  const vals=valuesAt(v,T);
+  let t0=0, i=0;
+  for(; i<pts.length; i++){ const t1=t0+pts[i].duration; if(t0<=T && T<t1) break; t0=t1; }
+  if(i>=pts.length) return v;            // float safety
+  const keep=pts.slice(0,i+1);
+  if(T-t0<=1e-9){ keep[i].duration=0; v.points=keep; return v; }   // T is exactly point i's start
+  keep[i].duration=T-t0;
+  const end=_opsClone(keep[i]);
+  end.beat=vals.beat; end.base=vals.base; end.volL=vals.volL; end.volR=vals.volR; end.duration=0;
+  keep.push(end); v.points=keep; return v;
+}
+/* extend by holding the last value (last.duration += T-length), or cut if T < length */
+function holdVoiceTo(v, T){
+  const len=voiceLength(v);
+  if(T>len){ if(v.points.length) v.points[v.points.length-1].duration += T-len; return v; }
+  return cutVoiceAt(v,T);
+}
+/* scale all durations so the voice has length T (fromLen defaults to the voice's own length) */
+function stretchVoiceTo(v, T, fromLen){
+  const len = fromLen!=null ? fromLen : voiceLength(v);
+  if(!(len>0)) return holdVoiceTo(v,T);
+  const f=T/len; const pts=v.points;
+  for(let i=0;i<pts.length;i++) pts[i].duration*=f;
+  return v;
+}
+const OPS_MAX_POINTS=100000;   // safety cap for repeat tiling (~10 MB of schedule JSON)
+function _repeatUnit(v){
+  const unit=v.points.map(_opsClone);
+  // a trailing zero-duration end marker is KEPT: the segment before it ramps to its value, then
+  // the next copy starts with a clean jump (zero-length segments are handled by both samplers)
+  let ulen=0; for(const p of unit) ulen+=p.duration;
+  return {unit, ulen};
+}
+/* tile the voice's pattern until it is >= T long, then cut at T. Falls back to hold when the
+   pattern has no length or tiling would create more than OPS_MAX_POINTS points. */
+function repeatVoiceTo(v, T){
+  if(!v.points.length) return v;
+  if(T<=voiceLength(v)) return cutVoiceAt(v,T);
+  const {unit,ulen}=_repeatUnit(v);
+  if(!(ulen>1e-9) || (T/ulen+2)*unit.length>OPS_MAX_POINTS) return holdVoiceTo(v,T);
+  const out=[]; let len=0;
+  while(len<=T){ for(let i=0;i<unit.length;i++) out.push(_opsClone(unit[i])); len+=ulen; }
+  v.points=out;
+  return cutVoiceAt(v,T);
+}
+/* dispatch: mode 'repeat' | 'hold' | 'stretch'. fromLen (stretch only) = length to scale from. */
+function applyLengthMode(v, mode, T, fromLen){
+  if(mode==="repeat") return repeatVoiceTo(v,T);
+  if(mode==="stretch") return stretchVoiceTo(v,T,fromLen);
+  return holdVoiceTo(v,T);
+}
+/* estimated point count of the voice after applyLengthMode (does not mutate) */
+function estimatePoints(v, mode, T){
+  const n=v.points.length; if(!n) return 0;
+  const len=voiceLength(v);
+  if(mode==="stretch") return n;
+  if(T>len){
+    if(mode!=="repeat") return n;
+    const {unit,ulen}=_repeatUnit(v);
+    if(!(ulen>1e-9) || (T/ulen+2)*unit.length>OPS_MAX_POINTS) return n;
+    const copies=Math.floor(T/ulen); const r=T-copies*ulen;
+    let k=0, t0=0; for(const p of unit){ if(t0<r-1e-9) k++; t0+=p.duration; }
+    return copies*unit.length + k + 1;
+  }
+  let k=0, t0=0; for(const p of v.points){ if(t0<T-1e-9) k++; t0+=p.duration; }
+  return k+1;
+}
+/* split the segment containing t in two; the new point gets INTERPOLATED values; all other points
+   keep their absolute times. Returns the new point's index. If t coincides with an existing point
+   start (before the end) that point's index is returned and nothing is inserted. If t >= length the
+   last point is extended and a copy appended (hold). */
+function insertPointInterpolated(v, t){
+  const pts=v.points; if(!pts.length) return -1;
+  if(t<=0) return 0;
+  const len=voiceLength(v);
+  if(t>=len){
+    const last=pts[pts.length-1]; const np=_opsClone(last); np.duration=0;
+    last.duration += t-len; pts.push(np); return pts.length-1;
+  }
+  let t0=0;
+  for(let i=0;i<pts.length;i++){
+    const p=pts[i], t1=t0+p.duration;
+    if(Math.abs(t-t0)<=1e-9) return i;
+    if(t>t0 && t<t1){
+      const vals=valuesAt(v,t); const np=_opsClone(p);
+      np.beat=vals.beat; np.base=vals.base; np.volL=vals.volL; np.volR=vals.volR;
+      p.duration=t-t0; np.duration=t1-t;
+      pts.splice(i+1,0,np); return i+1;
+    }
+    t0=t1;
+  }
+  return -1;
+}
+/* move point i (i>0) to tNew, keeping every OTHER point's absolute time. Interior points are clamped
+   strictly between neighbours' starts; the last point keeps the voice end when possible (it may
+   move past the end, which extends the voice). Returns the actual new start time, or -1 if refused. */
+function movePoint(v, i, tNew){
+  const pts=v.points; const n=pts.length;
+  if(i<=0 || i>=n || !isFinite(tNew)) return -1;
+  let lo=0; for(let k=0;k<i-1;k++) lo+=pts[k].duration;     // start of point i-1
+  const cur=lo+pts[i-1].duration;                            // current start of point i
+  if(i<n-1){
+    const hi=cur+pts[i].duration;                            // start of point i+1
+    const eps=Math.min(0.01,(hi-lo)/3);
+    tNew=Math.max(lo+eps, Math.min(hi-eps, tNew));
+    pts[i-1].duration=tNew-lo; pts[i].duration=hi-tNew;
+  } else {
+    const end=cur+pts[i].duration;
+    tNew=Math.max(lo+0.01, tNew);
+    pts[i-1].duration=tNew-lo; pts[i].duration=Math.max(0,end-tNew);
+  }
+  return tNew;
+}
+/* delete point i, keeping all other points' absolute times; refuses (false) when only 1 point */
+function deletePoint(v, i){
+  const pts=v.points;
+  if(pts.length<2 || i<0 || i>=pts.length) return false;
+  if(i===0){ pts[1].duration += pts[0].duration; pts.shift(); }
+  else { pts[i-1].duration += pts[i].duration; pts.splice(i,1); }
+  return true;
+}
+/* Keep points before tStart, then A at tStart (duration rampDur) and B (duration T-tStart-rampDur);
+   everything after tStart is replaced. params={beat:{from,to}|null, base:{from,to}|null,
+   vol:{from,to}|null (0..1, louder channel; balance kept)}; null keeps the voice's value at tStart (L/R separately). */
+function rampAndHold(v, tStart, rampDur, T, params){
+  params=params||{};
+  const pts=v.points; if(!pts.length) return v;
+  tStart=Math.max(0,tStart);
+  const from=valuesAt(v,tStart);
+  let t=0, n=0, lastStart=0;
+  for(let i=0;i<pts.length;i++){ if(t<tStart-1e-9){ n=i+1; lastStart=t; } else break; t+=pts[i].duration; }
+  const keep=pts.slice(0,n);
+  const tmpl=_opsClone(pts[Math.max(0,n-1)]);
+  if(n>0) keep[n-1].duration=tStart-lastStart;
+  const ramp=Math.max(0,Math.min(rampDur, T-tStart));
+  const A=_opsClone(tmpl), B=_opsClone(tmpl);
+  const set=(key,spec)=>{ A[key]= spec?spec.from:from[key]; B[key]= spec?spec.to:from[key]; };
+  set("beat",params.beat); set("base",params.base);
+  if(params.vol){
+    // from/to address the LOUDER channel; the other channel keeps its ratio (L/R balance survives)
+    const m=Math.max(from.volL,from.volR);
+    const rL= m>0 ? from.volL/m : 1, rR= m>0 ? from.volR/m : 1;
+    A.volL=params.vol.from*rL; A.volR=params.vol.from*rR;
+    B.volL=params.vol.to*rL;   B.volR=params.vol.to*rR;
+  }
+  else { A.volL=B.volL=from.volL; A.volR=B.volR=from.volR; }
+  A.duration=ramp; B.duration=Math.max(0,T-tStart-ramp);
+  keep.push(A,B); v.points=keep; return v;
+}
+/* Time text -> {seconds:n>=0} | {mult:n>0} | null. Accepts "4:00:00", "240:00", "5:00", "90", "90.5",
+   "240m", "4h", "1.5h", "1h30m", "90s", and "*40" (or "x40"/"×40") as a multiplier. */
+function parseTimeInput(str){
+  let s=String(str==null?"":str).trim().toLowerCase().replace(/,/g,".").replace(/\s+/g,"");
+  if(!s) return null;
+  let m=s.match(/^[*x×](\d+(?:\.\d+)?|\.\d+)$/);
+  if(m){ const f=parseFloat(m[1]); return f>0 ? {mult:f} : null; }
+  if(s.indexOf(":")>=0){
+    const parts=s.split(":"); if(parts.length<2 || parts.length>3) return null;
+    let sec=0;
+    for(let i=0;i<parts.length;i++){
+      if(!/^(\d+(?:\.\d*)?|\.\d+)$/.test(parts[i])) return null;
+      if(i<parts.length-1 && parts[i].indexOf(".")>=0) return null;
+      sec=sec*60+parseFloat(parts[i]);
+    }
+    return {seconds:sec};
+  }
+  if(/^(\d+(?:\.\d*)?|\.\d+)$/.test(s)) return {seconds:parseFloat(s)};
+  s=s.replace(/hours?|hrs?/g,"h").replace(/minutes?|mins?/g,"m").replace(/seconds?|secs?/g,"s");
+  m=s.match(/^(?:(\d+(?:\.\d+)?)h)?(?:(\d+(?:\.\d+)?)m)?(?:(\d+(?:\.\d+)?)s)?$/);
+  if(m && (m[1]||m[2]||m[3])) return {seconds:(parseFloat(m[1])||0)*3600+(parseFloat(m[2])||0)*60+(parseFloat(m[3])||0)};
+  return null;
+}
+/* ==== end schedule-ops ==== */
 
 /* ============================ Audio engine (native proxy) ============================
    Audio synthesis now lives in native Kotlin (see docs/CONTRACT_native-audio.md §5/§6).
@@ -930,6 +1198,7 @@ class Graph{
     this.lockY=null;            // css-y of the last tap, used to pick the nearest curve to edit
     this.selVoice=null;         // index of the voice whose line was tapped (null = empty space)
     this.onEditRequest=null;    // wiring sets this; called with (voiceIndex, time) when Edit is tapped
+    this.onAddRequest=null;     // wiring sets this; called with (voiceIndex, time) when "Add point here" is tapped
     this.pad={l:46,r:14,t:14,b:24};
     this.tip=document.getElementById("graphTip");
     new ResizeObserver(()=>this.resize()).observe(canvas);
@@ -1146,6 +1415,7 @@ class Graph{
                  onmouseup="event.stopPropagation(); return false;"
                  onmousemove="event.stopPropagation(); return false;">
           <button class="editbtn" id="tipEditBtn" onpointerdown="event.stopPropagation(); return false;" onmousedown="event.stopPropagation(); return false;">✎ Edit point</button>
+          <button class="editbtn" id="tipAddBtn" onpointerdown="event.stopPropagation(); return false;" onmousedown="event.stopPropagation(); return false;">＋ Add point here</button>
           <button class="editbtn" id="tipMassEditBtn" onpointerdown="event.stopPropagation(); return false;" onmousedown="event.stopPropagation(); return false;">🪄 Mass adjust whole voice</button>
         </div>`;
       }
@@ -1161,6 +1431,10 @@ class Graph{
       if(btn) btn.onpointerdown=(ev)=>{ ev.stopPropagation(); };
       if(btn) btn.onclick=(ev)=>{ ev.stopPropagation();
         if(this.onEditRequest) this.onEditRequest(editTarget.voiceIndex, editTarget.time); };
+      const addBtn=this.tip.querySelector("#tipAddBtn");
+      if(addBtn) addBtn.onpointerdown=(ev)=>{ ev.stopPropagation(); };
+      if(addBtn) addBtn.onclick=(ev)=>{ ev.stopPropagation();
+        if(this.onAddRequest) this.onAddRequest(editTarget.voiceIndex, t); };
       const massBtn=this.tip.querySelector("#tipMassEditBtn");
       if(massBtn) massBtn.onpointerdown=(ev)=>{ ev.stopPropagation(); };
       if(massBtn) massBtn.onclick=(ev)=>{ ev.stopPropagation();
@@ -1218,7 +1492,8 @@ class Graph{
     const ticks=6;
     for(let i=0;i<=ticks;i++){
       const x=l+gw*i/ticks; c.beginPath(); c.moveTo(x,pt); c.lineTo(x,pt+gh); c.stroke();
-      const sec=total*i/ticks; c.fillText(fmt(sec), x-12, pt+gh+14);
+      const sec=total*i/ticks; const lbl=fmt(sec); const lw0=c.measureText(lbl).width;
+      c.fillText(lbl, Math.max(0, Math.min(x-lw0/2, W-lw0-1)), pt+gh+14);
     }
     // ---- Y-axis: granular but tidy. We label several gridlines (not just min/max) using a
     // "nice" rounded step (1/2/5 ×10ⁿ). On narrow (phone) widths we draw FEWER lines so it stays
@@ -1352,6 +1627,8 @@ class Graph{
         const col = voiceColor(vi);
         const fillCol = isActive ? "rgba(255, 255, 255, 0.6)" : "rgba(255, 255, 255, 0.15)";
         
+        // with far more points than pixels, per-point dots are just noise (and slow): skip them
+        if (hits.length > 2 * gw) continue;
         hits.forEach(h => {
           const x = this._x(h.time);
           let pv = h.origVal;
@@ -1375,7 +1652,19 @@ class Graph{
 }
 
 /* ============================ wiring ============================ */
-function fmt(s){ s=Math.max(0,Math.round(s)); const m=Math.floor(s/60); const ss=s%60; return m+":"+String(ss).padStart(2,"0"); }
+function fmt(s){
+  s=Math.max(0,Math.round(s));
+  const h=Math.floor(s/3600), m=Math.floor((s%3600)/60), ss=s%60;
+  if(h>0) return h+":"+String(m).padStart(2,"0")+":"+String(ss).padStart(2,"0");   // >= 1 h: h:mm:ss
+  return m+":"+String(ss).padStart(2,"0");                                          // < 1 h: m:ss
+}
+// like fmt() but keeps up to 3 decimals of seconds when the time is not whole (for editable fields)
+function fmtT(s){
+  s=Math.max(0,Math.round(s*1000)/1000);
+  const whole=Math.floor(s+1e-9); const frac=s-whole;
+  let f=""; if(frac>0.0004){ f=frac.toFixed(3).slice(1).replace(/0+$/,""); if(f===".") f=""; }
+  return fmt(whole)+f;
+}
 const typeName=t=>({0:"Tone (binaural)",1:"Pink noise",2:"Audio file",3:"Isochronic",4:"Alt isochronic",5:"White noise",6:"Brown noise"})[t]||("type "+t);
 // "Tone-like" voices carry a meaningful carrier (base) and beat/pulse rate: binaural (0) and
 // the two isochronic types (3,4). Used by the graph/readout so isochronic voices plot like tones.
@@ -1446,11 +1735,32 @@ function updateUndoRedoUI() {
   if(btnRedo) btnRedo.disabled = (redoStack.length === 0);
 }
 
+// Memory guard: a 4 h schedule is ~1.5 MB of JSON per snapshot. Besides the 50-entry cap, drop the
+// oldest snapshots while the total string length exceeds UNDO_BUDGET chars (each stack keeps >= 1).
+const UNDO_BUDGET = 24000000;
+function trimHistory() {
+  let total = 0;
+  for (const s of undoStack) total += s.length;
+  for (const s of redoStack) total += s.length;
+  while (total > UNDO_BUDGET && undoStack.length > 1) total -= undoStack.shift().length;
+  while (total > UNDO_BUDGET && redoStack.length > 1) total -= redoStack.shift().length;
+}
+// After undo/redo (or a length change) the total time may differ: refresh everything derived from it.
+function refreshTotals() {
+  if(!sched) return;
+  $("mDur").textContent=fmt(sched.totalTime)+" ("+Math.round(sched.totalTime)+"s)";
+  $("timeLbl").innerHTML = "<strong style='font-size:1.15em'>" + fmtElapsed(engine._played*sched.totalTime, sched.totalTime, sched.loops) + "</strong>";
+  const cur = Math.min(engine.currentTime(), sched.totalTime || 0);
+  graph.setPlay(cur);
+  $("seek").value = Math.round(cur / (sched.totalTime || 1) * 1000);
+  syncLoopUI();
+}
 function pushUndo() {
   if(!sched) return;
   undoStack.push(JSON.stringify(sched));
   if(undoStack.length > 50) undoStack.shift();
   redoStack = [];
+  trimHistory();
   updateUndoRedoUI();
 }
 
@@ -1459,10 +1769,12 @@ function popUndo() {
   redoStack.push(JSON.stringify(sched));
   if(redoStack.length > 50) redoStack.shift();
   const stateStr = undoStack.pop();
+  trimHistory();
   sched = JSON.parse(stateStr);
   engine.setSchedule(sched); 
   graph.setSchedule(sched);
   renderVoices();
+  refreshTotals();
   updateTransportUI();
   updateUndoRedoUI();
 }
@@ -1472,10 +1784,12 @@ function popRedo() {
   undoStack.push(JSON.stringify(sched));
   if(undoStack.length > 50) undoStack.shift();
   const stateStr = redoStack.pop();
+  trimHistory();
   sched = JSON.parse(stateStr);
   engine.setSchedule(sched); 
   graph.setSchedule(sched);
   renderVoices();
+  refreshTotals();
   updateTransportUI();
   updateUndoRedoUI();
 }
@@ -2080,14 +2394,17 @@ const SAMPLE=`<?xml version="1.0"?>
    Apply writes beat/base/volL/volR back into voice.points[i], rebuilds the engine's segment cache
    for that voice, redraws, and restarts playback if running (same live-apply pattern as mute/solo).
    Only beat/base/volL/volR are touched — duration and state are preserved. */
-const editState={ vi:null, pi:null };
+const editState={ vi:null, pi:null, timeText:"" };
 function clamp(n,lo,hi){ n=parseFloat(n); if(!isFinite(n)) n=lo; return Math.max(lo,Math.min(hi,n)); }
-function openEditDialog(vi, _time){
+function openEditDialog(vi, _time, _index){
   if(!sched) return;
   const v=sched.voices[vi]; if(!v) return;
   const segs=buildSegments(v);
-  // resolve the saved point index from the (snapped) time
-  let pi=0,pd=Infinity; for(let i=0;i<segs.length;i++){ const d=Math.abs(segs[i].t0-_time); if(d<pd){pd=d;pi=i;} }
+  // resolve the saved point index: an explicit index wins (used by "Add point here"); otherwise
+  // take the point whose start is nearest the (snapped) time
+  let pi=0,pd=Infinity;
+  if(_index!=null && _index>=0 && _index<v.points.length) pi=_index;
+  else for(let i=0;i<segs.length;i++){ const d=Math.abs(segs[i].t0-_time); if(d<pd){pd=d;pi=i;} }
   const p=v.points[pi]; if(!p) return;
   editState.vi=vi; editState.pi=pi;
   const isBinaural=v.type===0;
@@ -2102,6 +2419,12 @@ function openEditDialog(vi, _time){
   $("edSwatch").style.background=voiceColor(v.index);
   $("edTitle").textContent=(v.desc||("Voice "+v.index));
   $("edWhen").textContent="point #"+pi+" · "+fmt(segs[pi]?segs[pi].t0:0);
+  // start time (point 0 is always at 0:00 and cannot move)
+  editState.timeText = fmtT(segs[pi]?segs[pi].t0:0);
+  $("edTime").value = editState.timeText;
+  $("edTime").disabled = (pi===0);
+  $("edTimeNote").textContent = pi===0 ? "first point always starts at 0:00" : "";
+  $("edDelete").disabled = (v.points.length<2);
   // beat
   $("edBeat").value = (+p.beat).toFixed(2).replace(/\.00$/,"");
   $("edBeatRange").value = clamp(p.beat,0,40);
@@ -2124,6 +2447,40 @@ function openEditDialog(vi, _time){
   $("editBack").classList.add("show");
 }
 function closeEditDialog(){ $("editBack").classList.remove("show"); editState.vi=null; editState.pi=null; }
+// shared refresh after points were added/moved/deleted on one voice
+function afterPointChange(vi, structural=true){
+  const v=sched.voices[vi];
+  engine.segCache[vi]=buildSegments(v);
+  graph.recomputeScales();
+  if(structural){ graph.lockT=null; graph._hideTip(); }   // pinned tooltip would show stale times/indices
+  graph.draw();
+  renderVoices();
+  restartIfPlaying();
+}
+// "＋ Add point here": insert an interpolated point at the tapped time, then open it for editing
+function addPointAt(vi, t){
+  if(!sched) return;
+  const v=sched.voices[vi]; if(!v) return;
+  t=Math.max(0, Math.min(sched.totalTime, Math.round(t*10)/10));
+  let idx=pointIndexAtTime(v,t,0.05);          // already a point here: just edit that one
+  if(idx<0){
+    pushUndo();
+    idx=insertPointInterpolated(v,t);
+    if(idx<0) return;
+    afterPointChange(vi);
+  }
+  openEditDialog(vi, t, idx);
+}
+graph.onAddRequest=(vi,t)=>addPointAt(vi,t);
+$("edDelete").onclick=()=>{
+  if(editState.vi==null||editState.pi==null) return;
+  const vi=editState.vi; const v=sched.voices[vi];
+  if(!v || v.points.length<2) return;
+  pushUndo();
+  deletePoint(v, editState.pi);
+  closeEditDialog();
+  afterPointChange(vi);
+};
 function applyVolLinkUI(){
   const linked=$("edVolLink").checked;
   $("edVolSingle").classList.toggle("hide",!linked);
@@ -2149,9 +2506,16 @@ $("edVolLink").onchange=()=>{
 $("edCancel").onclick=closeEditDialog;
 $("editBack").onclick=e=>{ if(e.target===$("editBack")) closeEditDialog(); };
 $("edApply").onclick=()=>{
-  pushUndo();
   if(editState.vi==null||editState.pi==null) return;
   const v=sched.voices[editState.vi]; const p=v.points[editState.pi]; if(!p) return;
+  // optional start-time change (not for point 0); validate BEFORE touching undo/state
+  let newT=null;
+  if(editState.pi>0 && $("edTime").value.trim()!==editState.timeText){
+    const r=parseTimeInput($("edTime").value);
+    if(!r || r.seconds==null){ $("edTimeNote").textContent="Invalid time — use h:mm:ss, m:ss or seconds"; return; }
+    newT=r.seconds;
+  }
+  pushUndo();
   // write only the requested fields; preserve duration & state. Beat/carrier are only written for
   // tone-like voices — for other types those fields are hidden and must not be touched.
   if(isTone(v.type)){
@@ -2164,58 +2528,92 @@ $("edApply").onclick=()=>{
     p.volL=clamp($("edVolL").value,0,100)/100;
     p.volR=clamp($("edVolR").value,0,100)/100;
   }
-  // rebuild the engine's cached segments for this voice so playback reflects the edit
-  engine.segCache[editState.vi]=buildSegments(v);
-  // recompute graph scales (a higher beat/base may exceed current axis max) and redraw
-  graph.recomputeScales();
-  graph.draw();
-  restartIfPlaying();
+  if(newT!=null){
+    // never push the voice past the schedule end (the last point may not extend the schedule)
+    newT=Math.min(newT, Math.max(sched.totalTime, voiceLength(v)));
+    movePoint(v, editState.pi, newT);
+  }
+  const vi=editState.vi;
   closeEditDialog();
+  // rebuild segCache, recompute graph scales (a higher beat/base may exceed the axis max), redraw
+  afterPointChange(vi, newT!=null);
 };
 // the graph asks us to open the editor when its tooltip Edit button is tapped
 graph.onEditRequest=(vi,time)=>openEditDialog(vi,time);
+/* ============================ Schedule length dialog (⏳ Length) ============================
+   Target length + a per-voice mode: Repeat (tile the voice's pattern), Hold (keep the last value),
+   Stretch (scale all durations). The pure maths lives in the schedule-ops block. */
+let lenModes=[];
 function closeScaleTimeDialog() {
   $("scaleTimeDlg").classList.remove("show");
 }
 $("scaleTimeCancel").onclick = closeScaleTimeDialog;
 $("scaleTimeDlg").onclick = e => { if (e.target === $("scaleTimeDlg")) closeScaleTimeDialog(); };
 
+function lenTarget(){
+  const r=parseTimeInput($("scaleTimeInput").value);
+  if(!r) return null;
+  const T = r.mult!=null ? sched.totalTime*r.mult : r.seconds;
+  return (T>0 && isFinite(T)) ? T : null;
+}
+function lenDefaultModes(){ return sched.voices.map(v=>v.points.length>2?"repeat":"hold"); }
+function lenRenderRows(){
+  const box=$("lenRows"); box.innerHTML="";
+  const names={repeat:"Repeat",hold:"Hold",stretch:"Stretch"};
+  sched.voices.forEach((v,i)=>{
+    const row=document.createElement("div"); row.className="lenRow";
+    const nm=document.createElement("div"); nm.className="lenName";
+    const sw=document.createElement("span");
+    sw.style.cssText="display:inline-block;width:10px;height:10px;border-radius:50%;flex:0 0 auto;background:"+voiceColor(v.index);
+    const t=document.createElement("span"); t.className="nm"; t.textContent=v.desc||("Voice "+v.index);
+    const pc=document.createElement("span"); pc.className="pc"; pc.textContent=v.points.length+" pts";
+    nm.appendChild(sw); nm.appendChild(t); nm.appendChild(pc);
+    const seg=document.createElement("div"); seg.className="seg";
+    for(const m of ["repeat","hold","stretch"]){
+      const b=document.createElement("button"); b.type="button"; b.textContent=names[m];
+      if(lenModes[i]===m) b.className="on";
+      b.onclick=()=>{ lenModes[i]=m; seg.querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b)); lenRefresh(); };
+      seg.appendChild(b);
+    }
+    row.appendChild(nm); row.appendChild(seg); box.appendChild(row);
+  });
+}
+function lenRefresh(){
+  const T=lenTarget(); const cur=sched.totalTime;
+  const pv=$("scaleTimePreview"), ap=$("scaleTimeApply");
+  if(T==null){ pv.textContent="Enter a valid length (e.g. 4:00:00, 240m, *40)"; ap.disabled=true; return; }
+  let pts=0; sched.voices.forEach((v,i)=>{ pts+=estimatePoints(v,lenModes[i],T); });
+  const fac=T/cur; const facStr=(Math.round(fac*100)/100).toString();
+  let txt=fmt(cur)+" → "+fmtT(T)+" (×"+facStr+")  ≈ "+pts.toLocaleString("en-US")+" points";
+  const tooBig = pts>OPS_MAX_POINTS;
+  if(tooBig) txt+=" — too many points, shorten the target or use Hold";
+  pv.textContent=txt; ap.disabled=tooBig;
+}
 $("scaleTimeBtn").onclick = () => {
   if (!sched || !sched.totalTime) return;
-  $("scaleTimeCurrent").textContent = "Current: " + fmt(sched.totalTime) + " (" + sched.totalTime.toFixed(1) + "s)";
-  $("scaleTimeInput").value = sched.totalTime.toFixed(1);
+  $("scaleTimeCurrent").textContent = "Current: " + fmtT(sched.totalTime) + " (" + sched.totalTime.toFixed(1) + "s)";
+  $("scaleTimeInput").value = fmtT(sched.totalTime);
+  lenModes = lenDefaultModes();
+  lenRenderRows(); lenRefresh();
   $("scaleTimeDlg").classList.add("show");
 };
+$("scaleTimeInput").oninput = lenRefresh;
+$("lenSmart").onclick = () => { lenModes=lenDefaultModes(); lenRenderRows(); lenRefresh(); };
+$("lenAllStretch").onclick = () => { lenModes=sched.voices.map(()=> "stretch"); lenRenderRows(); lenRefresh(); };
 
 $("scaleTimeApply").onclick = () => {
+  if(!sched) return;
+  const T=lenTarget(); if(T==null) return;
   pushUndo();
-  const resp = $("scaleTimeInput").value.trim();
-  if (!resp) return;
-  
-  let newTotal = 0;
-  if (resp.startsWith("*")) {
-    const factor = parseFloat(resp.substring(1));
-    if (isNaN(factor) || factor <= 0) return console.log("Invalid factor");
-    newTotal = sched.totalTime * factor;
-  } else {
-    newTotal = parseFloat(resp);
-    if (isNaN(newTotal) || newTotal <= 0) return console.log("Invalid time");
-  }
-  
-  const factor = newTotal / sched.totalTime;
-  sched.voices.forEach(v => {
-    v.points.forEach(p => {
-      p.duration *= factor;
-    });
-  });
-  sched.totalTime = newTotal;
-  
-  // Update Engine and UI
+  const oldTotal=sched.totalTime;
+  sched.voices.forEach((v,i)=>{ applyLengthMode(v, lenModes[i], T, oldTotal); });
+  sched.totalTime = T;
+  closeScaleTimeDialog();
+  // engine.setSchedule rebuilds segCache AND hands the schedule to native (hot-apply while playing)
   engine.setSchedule(sched);
-  $("mDur").textContent=fmt(sched.totalTime)+" ("+Math.round(sched.totalTime)+"s)";
-  $("timeLbl").innerHTML = "<strong style='font-size:1.15em'>" + fmtElapsed(engine._played*sched.totalTime, sched.totalTime, sched.loops) + "</strong>";
-  graph.setPlay(engine._played*sched.totalTime); // approximate update
-  closeScaleTimeDialog(); restartIfPlaying();
+  graph.setSchedule(sched);        // new time axis; also clears the pinned tooltip + recomputes scales
+  renderVoices();                  // point counts
+  refreshTotals();                 // mDur, timeLbl, playhead, seek slider, loop hint
 };
 
 // Mass Edit feature
@@ -2246,42 +2644,114 @@ function setMassEditMode(mode) {
   currentMassEditMode = mode;
   $("btnModeShift").className = mode === 'shift' ? 'on' : '';
   $("btnModeRamp").className = mode === 'ramp' ? 'on' : '';
+  $("btnModeRampHold").className = mode === 'ramphold' ? 'on' : '';
   $("massEditShiftPane").style.display = mode === 'shift' ? 'block' : 'none';
   $("massEditRampPane").style.display = mode === 'ramp' ? 'flex' : 'none';
+  $("massEditRHPane").style.display = mode === 'ramphold' ? 'flex' : 'none';
+  if (mode === 'ramphold') rhUpdateInfo();
 }
 $("btnModeShift").onclick = () => setMassEditMode('shift');
 $("btnModeRamp").onclick = () => setMassEditMode('ramp');
+$("btnModeRampHold").onclick = () => setMassEditMode('ramphold');
 setMassEditMode('shift');
 
+/* ---- Ramp & hold pane (one voice): ramp parameters over a time span from "Start at", then hold the
+   end values until the end of the schedule. All points after Start are replaced. ---- */
+const RH_FIELDS = ["rhBeatFrom","rhBeatTo","rhBaseFrom","rhBaseTo","rhVolFrom","rhVolTo"];
+let rhVoiceIdx = null;       // array index of the voice the pane applies to (null = not a single voice)
+function rhVoice() { return (sched && rhVoiceIdx != null) ? sched.voices[rhVoiceIdx] : null; }
+// fill From/To with the voice's values at the Start time; `force` also overwrites user-edited fields
+function rhFillValues(force) {
+  const v = rhVoice(); if (!v) return;
+  const r = parseTimeInput($("rhStart").value);
+  const tS = (r && r.seconds != null) ? r.seconds : 0;
+  const cur = valuesAt(v, tS); if (!cur) return;
+  const vals = {
+    rhBeatFrom: cur.beat, rhBeatTo: cur.beat, rhBaseFrom: cur.base, rhBaseTo: cur.base,
+    rhVolFrom: Math.max(cur.volL, cur.volR) * 100, rhVolTo: Math.max(cur.volL, cur.volR) * 100
+  };
+  RH_FIELDS.forEach(id => {
+    const el = $(id);
+    if (force) delete el.dataset.dirty;
+    if (!el.dataset.dirty) el.value = (+vals[id]).toFixed(id.indexOf("Vol") >= 0 ? 0 : 2).replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
+  });
+}
+// (re)initialise the pane for the voice currently selected in the Mass adjust dialog
+function rhPrepare() {
+  const st = massEditState;
+  const single = st && st.vi !== "all" && sched && sched.voices[parseInt(st.vi)];
+  rhVoiceIdx = single ? parseInt(st.vi) : null;
+  const v = rhVoice();
+  const disable = !v;
+  ["rhStart","rhRamp","rhBeatOn","rhBaseOn","rhVolOn"].concat(RH_FIELDS).forEach(id => { $(id).disabled = disable; });
+  if (!v) { $("rhWarn").textContent = "Ramp & hold works on one voice — pick a single voice above."; $("rhHoldNote").textContent = ""; return; }
+  const tone = isTone(v.type);
+  $("rhBeatRow").style.display = tone ? "" : "none";
+  $("rhBaseRow").style.display = tone ? "" : "none";
+  $("rhBeatOn").checked = tone; $("rhBaseOn").checked = false; $("rhVolOn").checked = !tone;
+  const tStart = (st.isWholeVoice || st.t1 == null) ? 0 : Math.max(0, st.t1);
+  $("rhStart").value = fmtT(tStart);
+  $("rhRamp").value = "5:00";
+  rhFillValues(true);
+  rhUpdateInfo();
+}
+function rhUpdateInfo() {
+  const v = rhVoice(); if (!v) return;
+  const total = sched.totalTime;
+  const rs = parseTimeInput($("rhStart").value);
+  const rr = parseTimeInput($("rhRamp").value);
+  let msg = "";
+  if (rs && rs.seconds != null && rr && rr.seconds != null) {
+    const tS = rs.seconds, ramp = Math.min(rr.seconds, Math.max(0, total - tS));
+    $("rhHoldNote").textContent = tS >= total ? "Start must be before " + fmtT(total)
+      : "ramp to " + fmtT(tS + ramp) + ", then hold until " + fmtT(total);
+    let n = 0, t0 = 0;
+    for (const p of v.points) { if (t0 > tS + 1e-9) n++; t0 += p.duration; }
+    if (n > 2) msg = "Replaces " + n + " points after " + fmtT(tS) + " on this voice";
+  } else {
+    $("rhHoldNote").textContent = "Enter start / ramp as h:mm:ss, m:ss or seconds";
+  }
+  $("rhWarn").textContent = msg;
+}
+$("rhStart").oninput = () => { rhFillValues(false); rhUpdateInfo(); };
+$("rhRamp").oninput = rhUpdateInfo;
+RH_FIELDS.forEach(id => { $(id).oninput = () => { $(id).dataset.dirty = "1"; }; });
+// editing a From/To value ticks its row's checkbox
+[["rhBeatOn","rhBeatFrom","rhBeatTo"],["rhBaseOn","rhBaseFrom","rhBaseTo"],["rhVolOn","rhVolFrom","rhVolTo"]].forEach(([c,a,b]) => {
+  [a,b].forEach(id => { const prev = $(id).oninput; $(id).oninput = () => { prev(); $(c).checked = true; }; });
+});
+// returns true when applied (dialog should close), false to keep it open
+function applyRampHold() {
+  const v = rhVoice(); if (!v) { $("rhWarn").textContent = "Pick a single voice above."; return false; }
+  const rs = parseTimeInput($("rhStart").value), rr = parseTimeInput($("rhRamp").value);
+  if (!rs || rs.seconds == null || !rr || rr.seconds == null) { $("rhWarn").textContent = "Invalid start or ramp time."; return false; }
+  const total = sched.totalTime;
+  if (rs.seconds >= total) { $("rhWarn").textContent = "Start must be before the end (" + fmtT(total) + ")."; return false; }
+  const params = { beat: null, base: null, vol: null };
+  const num = id => parseFloat($(id).value);
+  const pair = (on, a, b, lo, hi, scale) => {
+    if (!$(on).checked) return null;
+    const f = num(a), t = num(b);
+    if (isNaN(f) || isNaN(t)) return "bad";
+    return { from: clamp(f, lo, hi) / scale, to: clamp(t, lo, hi) / scale };
+  };
+  if (isTone(v.type)) { params.beat = pair("rhBeatOn","rhBeatFrom","rhBeatTo",0,100000,1); params.base = pair("rhBaseOn","rhBaseFrom","rhBaseTo",0,100000,1); }
+  params.vol = pair("rhVolOn","rhVolFrom","rhVolTo",0,100,100);
+  if (params.beat === "bad" || params.base === "bad" || params.vol === "bad") { $("rhWarn").textContent = "Enter numbers in the checked rows."; return false; }
+  pushUndo();
+  rampAndHold(v, rs.seconds, rr.seconds, total, params);
+  massEditState = null;            // point indexes changed: drop the stale selection highlight before redrawing
+  afterPointChange(rhVoiceIdx);
+  return true;
+}
+
+// Insert a point at absolute time tNew (delegates to insertPointInterpolated: the new point gets
+// INTERPOLATED values; callers such as the mass-edit ramp overwrite the viewed parameter anyway).
+// Returns the new index, or -1 when tNew is <= 0 or coincides with an existing interior point.
 function insertPointAtTime(v, tNew) {
-  let time = 0;
-  for (let i = 0; i < v.points.length; i++) {
-    const p = v.points[i];
-    if (tNew > time && tNew < time + p.duration) {
-      const d1 = tNew - time;
-      const d2 = p.duration - d1;
-      const newPoint = JSON.parse(JSON.stringify(p));
-      p.duration = d1;
-      newPoint.duration = d2;
-      v.points.splice(i + 1, 0, newPoint);
-      return i + 1;
-    }
-    time += p.duration;
-  }
-  if (tNew >= time) {
-    const lastP = v.points[v.points.length - 1];
-    const newPoint = JSON.parse(JSON.stringify(lastP));
-    const extraDuration = tNew - time;
-    if (extraDuration > 0) {
-      newPoint.duration = 0;
-      lastP.duration += extraDuration;
-    } else {
-      newPoint.duration = 0;
-    }
-    v.points.push(newPoint);
-    return v.points.length - 1;
-  }
-  return -1;
+  if (tNew <= 0) return -1;
+  if (tNew < voiceLength(v) && pointIndexAtTime(v, tNew) >= 0) return -1;
+  return insertPointInterpolated(v, tNew);
 }
 
 function openMassEdit(hitsByVoice, initialVoiceIndex, view, t1, t2, isWholeVoice = false, minVal = null, maxVal = null) {
@@ -2421,6 +2891,7 @@ function openMassEdit(hitsByVoice, initialVoiceIndex, view, t1, t2, isWholeVoice
       isWholeVoice: isWholeVoice,
       allHitsByVoice: hitsByVoice
     };
+    rhPrepare();
   };
 
   const renderVoiceDropdown = () => {
@@ -2565,8 +3036,12 @@ graph.onMassEditRequest = (t1, t2, y1, y2, view) => {
 };
 
 $("massEditApply").onclick = () => {
-  pushUndo();
   if(!massEditState || !sched) return;
+  if (currentMassEditMode === "ramphold") {
+    if (applyRampHold()) closeMassEditDialog();
+    return;
+  }
+  pushUndo();
   const { vi, hits, view, allHitsByVoice } = massEditState;
   const mode = currentMassEditMode;
 

@@ -64,9 +64,18 @@ class Segments(voice: Voice) {
             return true
         }
 
-        // find the segment whose [t0,t1] contains t (index.html:685-698)
-        for (i in 0 until count) {
-            if (t >= t0[i] && t <= t1[i]) {
+        // find the FIRST segment whose [t0,t1] contains t (index.html:685-698). Segments are
+        // contiguous and t1 is non-decreasing, so that is the first i with t1[i] >= t: binary
+        // search, O(log n) per sample (long schedules have thousands of points per voice).
+        var lo = 0
+        var hi = count - 1
+        if (t1[hi] >= t) {
+            while (lo < hi) {
+                val mid = (lo + hi) ushr 1
+                if (t1[mid] >= t) hi = mid else lo = mid + 1
+            }
+            val i = lo
+            if (t >= t0[i]) {
                 val span = (t1[i] - t0[i]).let { if (it == 0.0) 1.0 else it } // "|| 1" (index.html:687)
                 val f = (t - t0[i]) / span
                 // end = next segment if present, else this segment (index.html:690-691)

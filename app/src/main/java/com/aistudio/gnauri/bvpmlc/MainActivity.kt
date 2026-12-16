@@ -103,7 +103,16 @@ fun WebApp(modifier: Modifier = Modifier) {
           WavRegistry.register(context, uri)
         }
       }
-      WebViewManager.fileChooserCallback?.onReceiveValue(uris.toTypedArray())
+      // Schedule files (non-WAV) are copied to the app cache and handed to the WebView as
+      // file:// URIs. With content:// URIs the WebView trusts the provider's SIZE column,
+      // which MediaStore can still report as 0 for a file saved seconds earlier — the page
+      // then reads an empty string ("File is not valid XML").
+      val forWebView = uris.map { uri ->
+        val name = queryDisplayName(context, uri)
+        if (name != null && name.endsWith(".wav", ignoreCase = true)) uri
+        else copyToPickCache(context, uri, name) ?: uri
+      }
+      WebViewManager.fileChooserCallback?.onReceiveValue(forWebView.toTypedArray())
     } else {
       WebViewManager.fileChooserCallback?.onReceiveValue(null)
     }
@@ -168,6 +177,23 @@ private fun queryDisplayName(context: Context, uri: Uri): String? {
       } else null
     }
   } catch (_: Exception) {
+    null
+  }
+}
+
+/** Copy a picked document into cacheDir/picked/<name>; returns its file:// URI, or null on failure. */
+private fun copyToPickCache(context: Context, uri: Uri, displayName: String?): Uri? {
+  return try {
+    val dir = java.io.File(context.cacheDir, "picked")
+    dir.mkdirs()
+    dir.listFiles()?.forEach { it.delete() }
+    val safe = (displayName ?: "picked.gnaural").replace(Regex("[/\\\\:*?\"<>|]"), "_")
+    val out = java.io.File(dir, safe)
+    val input = context.contentResolver.openInputStream(uri) ?: return null
+    input.use { i -> out.outputStream().use { o -> i.copyTo(o) } }
+    Uri.fromFile(out)
+  } catch (e: Exception) {
+    e.printStackTrace()
     null
   }
 }

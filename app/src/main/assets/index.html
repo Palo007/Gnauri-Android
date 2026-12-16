@@ -2479,7 +2479,13 @@ async function ingestFiles(fileList){
   }
 
   if(schedFile){
-    load(await schedFile.text(), schedFile.name);
+    const txt=await schedFile.text();
+    if(!txt.trim()){
+      $("status").textContent=`"${schedFile.name}" is empty (0 bytes). If you just saved it, wait a moment and load it again.`;
+      $("status").classList.add("err");
+      return;
+    }
+    load(txt, schedFile.name);
   } else if(wavFiles.length){
     // WAVs dropped but no schedule — keep them for a schedule loaded next, and re-evaluate
     // the currently loaded schedule (if any) so newly supplied audio plays.
